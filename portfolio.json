@@ -1,0 +1,14 @@
+{
+    "PLTR": {
+        "shares": 8.0,
+        "avg_cost": 29.0
+    },
+    "RDDT": {
+        "shares": 1.0,
+        "avg_cost": 48.0
+    },
+    "VOO": {
+        "shares": 18.0,
+        "avg_cost": 541.0
+    }
+}
