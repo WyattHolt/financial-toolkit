@@ -1,9 +1,11 @@
-from flask import Flask, request
+from flask import Flask, jsonify
 import yfinance as yf
 import json
 import os
 import pandas as pd
-from datetime import datetime
+import numpy as np
+from sklearn.linear_model import LinearRegression
+from datetime import datetime, timedelta
 
 app = Flask(__name__)
 PORTFOLIO_FILE = "portfolio.json"
@@ -63,6 +65,64 @@ def calculate_bb_position(data, period=20):
     elif price > upper.iloc[-1]:
         return "Above upper band - overbought"
     return "Inside bands - normal range"
+
+def predict_price(ticker, days_ahead=7):
+    try:
+        stock = yf.Ticker(ticker)
+        data = stock.history(period="1y")
+        df = data.copy()
+        df["Days"] = range(len(df))
+        df["MA5"] = df["Close"].rolling(window=5).mean()
+        df["MA20"] = df["Close"].rolling(window=20).mean()
+        df["Volume_MA"] = df["Volume"].rolling(window=5).mean()
+        df = df.dropna()
+
+        features = ["Days", "MA5", "MA20", "Volume_MA"]
+        X = df[features]
+        y = df["Close"]
+
+        model = LinearRegression()
+        model.fit(X, y)
+
+        last_day = df["Days"].iloc[-1]
+        last_ma5 = df["MA5"].iloc[-1]
+        last_ma20 = df["MA20"].iloc[-1]
+        last_volume_ma = df["Volume_MA"].iloc[-1]
+        current_price = df["Close"].iloc[-1]
+
+        future_day = last_day + days_ahead
+        future_features = [[future_day, last_ma5, last_ma20, last_volume_ma]]
+        predicted_price = round(model.predict(future_features)[0], 2)
+
+        change_pct = round(((predicted_price - current_price) / current_price) * 100, 2)
+
+        if change_pct > 2:
+            outlook = "Modest upward trend predicted"
+            color = "#00ff88"
+        elif change_pct < -2:
+            outlook = "Modest downward trend predicted"
+            color = "#ff4444"
+        else:
+            outlook = "Relatively flat movement predicted"
+            color = "#888888"
+
+        return {
+            "current_price": round(current_price, 2),
+            "predicted_price": predicted_price,
+            "change_pct": change_pct,
+            "outlook": outlook,
+            "color": color,
+            "days_ahead": days_ahead
+        }
+    except Exception as e:
+        return {
+            "current_price": 0,
+            "predicted_price": 0,
+            "change_pct": 0,
+            "outlook": "Unable to generate prediction",
+            "color": "#888888",
+            "days_ahead": days_ahead
+        }
 
 def generate_analysis(ticker):
     stock = yf.Ticker(ticker)
@@ -138,6 +198,8 @@ def generate_analysis(ticker):
     else:
         pe_text = "PE N/A"
 
+    prediction = predict_price(ticker, 7)
+
     return {
         "ticker": ticker,
         "company_name": company_name,
@@ -155,7 +217,8 @@ def generate_analysis(ticker):
         "bb_color": bb_color,
         "overall": overall,
         "overall_color": overall_color,
-        "pe_text": pe_text
+        "pe_text": pe_text,
+        "prediction": prediction
     }
 
 def get_news(ticker):
@@ -215,7 +278,7 @@ def dashboard():
                 """ + gain_sign + """$""" + str(gain) + """ (""" + gain_sign + str(pct) + """%)
             </div>
             <button class="analyze-btn" onclick="analyzeStock('""" + ticker + """')">
-                Generate Analysis
+                Generate Analysis + Prediction
             </button>
             <div id="analysis-""" + ticker + """"
             style="display:none;background:#0f3460;border-radius:8px;padding:15px;margin-top:10px;">
@@ -347,7 +410,12 @@ def dashboard():
                         html += '<div style="color:' + data.macd_color + ';margin-bottom:4px;font-size:0.9em;">' + data.macd_text + '</div>';
                         html += '<div style="color:' + data.bb_color + ';margin-bottom:8px;font-size:0.9em;">' + data.bb_text + '</div>';
                         html += '</div>';
-                        html += '<div style="text-align:center;padding:8px;border-radius:5px;background:#1a1a2e;font-weight:bold;color:' + data.overall_color + ';">OVERALL: ' + data.overall + '</div>';
+                        html += '<div style="text-align:center;padding:8px;border-radius:5px;background:#1a1a2e;font-weight:bold;color:' + data.overall_color + ';margin-bottom:10px;">OVERALL: ' + data.overall + '</div>';
+                        html += '<div style="border-top:1px solid #00d4ff;padding-top:10px;">';
+                        html += '<div style="font-weight:bold;color:#00d4ff;margin-bottom:6px;">' + data.prediction.days_ahead + ' Day ML Prediction</div>';
+                        html += '<div style="font-size:0.9em;margin-bottom:4px;">Current: $' + data.prediction.current_price + ' -> Predicted: $' + data.prediction.predicted_price + '</div>';
+                        html += '<div style="color:' + data.prediction.color + ';font-weight:bold;font-size:0.95em;">' + data.prediction.outlook + ' (' + data.prediction.change_pct + '%)</div>';
+                        html += '</div>';
                         contentDiv.innerHTML = html;
                     })
                     .catch(err => {
@@ -396,7 +464,6 @@ def dashboard():
 
 @app.route("/analyze/<ticker>")
 def analyze(ticker):
-    from flask import jsonify
     data = generate_analysis(ticker)
     return jsonify(data)
 
